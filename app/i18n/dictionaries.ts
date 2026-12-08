@@ -1,0 +1,197 @@
+export type Locale = "en" | "fr";
+
+export const LOCALES: { code: Locale; labelKey: "locale.en" | "locale.fr" }[] =
+  [
+    { code: "en", labelKey: "locale.en" },
+    { code: "fr", labelKey: "locale.fr" },
+  ];
+
+export const dictionaries = {
+  en: {
+    "locale.en": "English",
+    "locale.fr": "Français",
+    "locale.short.en": "EN",
+    "locale.short.fr": "FR",
+    "meta.title": "Car rental booking",
+    "meta.description": "Book a rental car — pick dates and pickup time",
+    "home.title": "Drive Nosy Boraha",
+    "home.subtitle":
+      "Welcome to Sainte Marie Island. Thank you for choosing Drive Nosy Boraha. Choose a car, pick your dates and pickup time, then book.",
+    "language.label": "Language",
+    "currency.label": "Currency",
+    "currency.EUR": "Euro (€)",
+    "currency.CAD": "CAD ($)",
+    "currency.USD": "USD ($)",
+    "currency.GBP": "£",
+    "cars.label": "Select a car",
+    "cars.loading": "Loading cars…",
+    "cars.loadError": "Could not load cars. Try refreshing.",
+    "cars.perDay": "/day",
+    "cars.name.civic": "Honda Civic",
+    "cars.name.rav4": "Toyota RAV4",
+    "cars.name.model3": "Tesla Model 3",
+    "cars.name.f150": "Ford F-150",
+    "calendar.label": "Pickup calendar",
+    "calendar.prevMonth": "Previous month",
+    "calendar.nextMonth": "Next month",
+    "calendar.unavailable": "Unavailable",
+    "calendar.pastDate": "Past date",
+    "calendar.beyondMax": "More than one year from today",
+    "calendar.selectRange": "Select start date, then end date",
+    "calendar.selectEnd": "Start: {start} — select end date",
+    "calendar.range": "{start} → {end}",
+    "calendar.weekday.0": "Su",
+    "calendar.weekday.1": "Mo",
+    "calendar.weekday.2": "Tu",
+    "calendar.weekday.3": "We",
+    "calendar.weekday.4": "Th",
+    "calendar.weekday.5": "Fr",
+    "calendar.weekday.6": "Sa",
+    "pickupTime.label": "Pickup time",
+    "pickupTime.placeholder": "Choose a time",
+    "pickupTime.hint": "Available 6:00 AM – 12:00 PM",
+    "pickupTime.am": "{hour}:00 AM",
+    "pickupTime.pm": "12:00 PM",
+    "customer.label": "Your details",
+    "customer.intro":
+      "We will contact you by email, or by WhatsApp if you share a number below.",
+    "customer.fullName": "Full name",
+    "customer.email": "Email",
+    "customer.phone": "Cell / WhatsApp",
+    "customer.hotel": "Hotel",
+    "customer.additionalInfo": "Additional info",
+    "customer.required": "(required)",
+    "customer.optional": "(optional)",
+    "customer.emailHelp":
+      "We use this email to get in touch about your booking.",
+    "customer.emailInvalid":
+      "Please enter a valid email address (e.g. name@example.com).",
+    "customer.phoneHelp":
+      "Optional — if provided, we may contact you on WhatsApp.",
+    "total.label": "Estimated total",
+    "total.breakdown": "{days} × {rate}/day",
+    "total.day": "1 day",
+    "total.days": "{count} days",
+    "book.label": "Book",
+    "book.submitting": "Booking…",
+    "book.errorGeneric": "Could not submit booking",
+    "book.errorFailed": "Booking failed",
+    "book.errorMissing": "Missing required booking fields",
+    "book.errorInvalidEmail": "Please enter a valid email address",
+    "book.errorInvalidDates":
+      "Please choose valid dates within the next year.",
+    "book.errorInvalidPickupTime": "Please choose a valid pickup time.",
+    "book.errorInvalidCurrency": "Please choose a valid currency.",
+    "book.errorCarNotFound": "That car is no longer available.",
+    "book.errorDateConflict":
+      "Those dates are no longer available for this car.",
+    "confirm.message":
+      "One of our representatives will be in contact with you soon.",
+    "confirm.backHome": "Back to home",
+  },
+  fr: {
+    "locale.en": "English",
+    "locale.fr": "Français",
+    "locale.short.en": "EN",
+    "locale.short.fr": "FR",
+    "meta.title": "Réservation de voiture",
+    "meta.description":
+      "Réservez une voiture — choisissez les dates et l’heure de prise en charge",
+    "home.title": "Drive Nosy Boraha",
+    "home.subtitle":
+      "Bienvenue à l'ïle Sainte-Marie. Merci de choisir Drive Nosy Boraha. Choisissez une voiture, vos dates et l’heure de prise en charge, puis réservez.",
+    "language.label": "Langue",
+    "currency.label": "Devise",
+    "currency.EUR": "Euro (€)",
+    "currency.CAD": "CAD ($)",
+    "currency.USD": "USD ($)",
+    "currency.GBP": "£",
+    "cars.label": "Choisir une voiture",
+    "cars.loading": "Chargement des voitures…",
+    "cars.loadError":
+      "Impossible de charger les voitures. Actualisez la page.",
+    "cars.perDay": "/jour",
+    "cars.name.civic": "Honda Civic",
+    "cars.name.rav4": "Toyota RAV4",
+    "cars.name.model3": "Tesla Model 3",
+    "cars.name.f150": "Ford F-150",
+    "calendar.label": "Calendrier de prise en charge",
+    "calendar.prevMonth": "Mois précédent",
+    "calendar.nextMonth": "Mois suivant",
+    "calendar.unavailable": "Indisponible",
+    "calendar.pastDate": "Date passée",
+    "calendar.beyondMax": "Plus d’un an à partir d’aujourd’hui",
+    "calendar.selectRange": "Sélectionnez la date de début, puis la date de fin",
+    "calendar.selectEnd": "Début : {start} — sélectionnez la date de fin",
+    "calendar.range": "{start} → {end}",
+    "calendar.weekday.0": "Di",
+    "calendar.weekday.1": "Lu",
+    "calendar.weekday.2": "Ma",
+    "calendar.weekday.3": "Me",
+    "calendar.weekday.4": "Je",
+    "calendar.weekday.5": "Ve",
+    "calendar.weekday.6": "Sa",
+    "pickupTime.label": "Heure de prise en charge",
+    "pickupTime.placeholder": "Choisir une heure",
+    "pickupTime.hint": "Disponible de 6 h à 12 h",
+    "pickupTime.am": "{hour} h",
+    "pickupTime.pm": "12 h",
+    "customer.label": "Vos informations",
+    "customer.intro":
+      "Nous vous contacterons par e-mail, ou par WhatsApp si vous indiquez un numéro ci-dessous.",
+    "customer.fullName": "Nom complet",
+    "customer.email": "E-mail",
+    "customer.phone": "Mobile / WhatsApp",
+    "customer.hotel": "Hôtel",
+    "customer.additionalInfo": "Informations supplémentaires",
+    "customer.required": "(obligatoire)",
+    "customer.optional": "(facultatif)",
+    "customer.emailHelp":
+      "Nous utilisons cet e-mail pour vous contacter au sujet de votre réservation.",
+    "customer.emailInvalid":
+      "Veuillez entrer une adresse e-mail valide (ex. nom@exemple.com).",
+    "customer.phoneHelp":
+      "Facultatif — si renseigné, nous pourrons vous contacter sur WhatsApp.",
+    "total.label": "Total estimé",
+    "total.breakdown": "{days} × {rate}/jour",
+    "total.day": "1 jour",
+    "total.days": "{count} jours",
+    "book.label": "Réserver",
+    "book.submitting": "Réservation…",
+    "book.errorGeneric": "Impossible d’envoyer la réservation",
+    "book.errorFailed": "Échec de la réservation",
+    "book.errorMissing": "Champs de réservation obligatoires manquants",
+    "book.errorInvalidEmail": "Veuillez entrer une adresse e-mail valide",
+    "book.errorInvalidDates":
+      "Veuillez choisir des dates valides dans l’année à venir.",
+    "book.errorInvalidPickupTime":
+      "Veuillez choisir une heure de prise en charge valide.",
+    "book.errorInvalidCurrency": "Veuillez choisir une devise valide.",
+    "book.errorCarNotFound": "Cette voiture n’est plus disponible.",
+    "book.errorDateConflict":
+      "Ces dates ne sont plus disponibles pour cette voiture.",
+    "confirm.message":
+      "L’un de nos représentants vous contactera bientôt.",
+    "confirm.backHome": "Retour à l’accueil",
+  },
+} as const;
+
+export type MessageKey = keyof (typeof dictionaries)["en"];
+
+export function translate(
+  locale: Locale,
+  key: MessageKey,
+  params?: Record<string, string | number>
+): string {
+  let text: string = dictionaries[locale][key] ?? dictionaries.en[key] ?? key;
+  if (params) {
+    for (const [name, value] of Object.entries(params)) {
+      text = text.replaceAll(`{${name}}`, String(value));
+    }
+  }
+  return text;
+}
+
+export function localeTag(locale: Locale): string {
+  return locale === "fr" ? "fr-FR" : "en-US";
+}
