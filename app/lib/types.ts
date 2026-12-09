@@ -15,10 +15,20 @@ export type CustomerInfo = {
 };
 
 export type BookingPayload = {
+  /** UI language, used for the Stripe page and emails. */
+  locale?: "en" | "fr";
   carId: string;
   startDate: string;
   endDate: string;
   pickupTime: string;
   currency: string;
   customer: CustomerInfo;
+};
+
+export type BookingResponse = {
+  ok: true;
+  bookingId: string;
+  /** Stripe Checkout URL (also emailed to the customer). */
+  checkoutUrl: string;
+  emailSent: boolean;
 };

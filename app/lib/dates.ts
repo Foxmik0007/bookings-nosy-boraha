@@ -67,3 +67,11 @@ export function datesOverlap(
 ): boolean {
   return aStart <= bEnd && aEnd >= bStart;
 }
+
+/** Inclusive day count between YYYY-MM-DD start and end (timezone-safe). */
+export function rentalDays(startDate: string, endDate: string): number {
+  const [sy, sm, sd] = startDate.split("-").map(Number);
+  const [ey, em, ed] = endDate.split("-").map(Number);
+  const ms = Date.UTC(ey, em - 1, ed) - Date.UTC(sy, sm - 1, sd);
+  return Math.round(ms / 86_400_000) + 1;
+}

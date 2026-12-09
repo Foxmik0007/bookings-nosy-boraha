@@ -19,7 +19,15 @@ export function formatMoney(
   currency: Currency,
   localeTag = "en-US"
 ): string {
-  const amount = convertFromEur(amountEur, currency);
+  return formatAmount(convertFromEur(amountEur, currency), currency, localeTag);
+}
+
+/** Format an amount that is already in `currency` (no conversion). */
+export function formatAmount(
+  amount: number,
+  currency: Currency,
+  localeTag = "en-US"
+): string {
   const rounded = Math.round(amount * 100) / 100;
   const formatted = rounded.toLocaleString(localeTag, {
     minimumFractionDigits: Number.isInteger(rounded) ? 0 : 2,

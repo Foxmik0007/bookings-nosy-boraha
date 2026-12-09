@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import type { BookingPayload, Car } from "@/app/lib/types";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import type { BookingPayload, BookingResponse, Car } from "@/app/lib/types";
 import {
   CURRENCY_CODES,
   formatMoney,
@@ -18,8 +18,15 @@ import {
   type BookingFormViewModel,
 } from "@/app/components/BookingForm/bookingForm.types";
 
+const noopSubscribe = () => () => {};
+
+function readPaymentParam(): "success" | "cancelled" | null {
+  const value = new URLSearchParams(window.location.search).get("payment");
+  return value === "success" || value === "cancelled" ? value : null;
+}
+
 export function useBookingFormController(): BookingFormViewModel {
-  const { t, dateLocale } = useI18n();
+  const { t, dateLocale, locale } = useI18n();
 
   const [cars, setCars] = useState<Car[]>([]);
   const [loading, setLoading] = useState(true);
@@ -42,6 +49,17 @@ export function useBookingFormController(): BookingFormViewModel {
     null
   );
   const [confirmed, setConfirmed] = useState(false);
+  const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
+  const [emailSent, setEmailSent] = useState(false);
+  const [bookedEmail, setBookedEmail] = useState("");
+  // Stripe sends the customer back with ?payment=success|cancelled.
+  const paymentFromUrl = useSyncExternalStore(
+    noopSubscribe,
+    readPaymentParam,
+    () => null
+  );
+  const [paymentDismissed, setPaymentDismissed] = useState(false);
+  const paymentReturn = paymentDismissed ? null : paymentFromUrl;
 
   useEffect(() => {
     let cancelled = false;
@@ -108,6 +126,14 @@ export function useBookingFormController(): BookingFormViewModel {
   }
 
   function handleBackHome() {
+    setPaymentDismissed(true);
+    setCheckoutUrl(null);
+    setEmailSent(false);
+    setBookedEmail("");
+    const url = new URL(window.location.href);
+    url.searchParams.delete("payment");
+    url.searchParams.delete("booking");
+    window.history.replaceState(null, "", url);
     setSelectedCarId(null);
     setStartDate(null);
     setEndDate(null);
@@ -138,6 +164,7 @@ export function useBookingFormController(): BookingFormViewModel {
     if (!canBook || !selectedCarId || !startDate || !endDate) return;
 
     const payload: BookingPayload = {
+      locale,
       carId: selectedCarId,
       startDate,
       endDate,
@@ -171,6 +198,10 @@ export function useBookingFormController(): BookingFormViewModel {
         );
         return;
       }
+      const data = (await res.json()) as BookingResponse;
+      setCheckoutUrl(data.checkoutUrl);
+      setEmailSent(data.emailSent);
+      setBookedEmail(payload.customer.email);
       setConfirmed(true);
     } catch {
       setSubmitErrorKey("book.errorGeneric");
@@ -179,7 +210,11 @@ export function useBookingFormController(): BookingFormViewModel {
     }
   }
 
-  const status: BookingFormViewModel["status"] = loading
+  const status: BookingFormViewModel["status"] = paymentReturn
+    ? paymentReturn === "success"
+      ? "paymentSuccess"
+      : "paymentCancelled"
+    : loading
     ? "loading"
     : loadFailed
       ? "error"
@@ -232,6 +267,9 @@ export function useBookingFormController(): BookingFormViewModel {
     canBook,
     submitting,
     submitError: submitErrorKey ? t(submitErrorKey) : null,
+    checkoutUrl,
+    emailSent,
+    bookedEmail,
     onCurrencyChange: handleCurrencyChange,
     onSelectCar: handleSelectCar,
     onDateChange: handleDateChange,

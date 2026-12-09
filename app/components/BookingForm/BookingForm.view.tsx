@@ -23,14 +23,51 @@ export function BookingFormView({ model }: BookingFormViewProps) {
     return <p className="text-sm text-red-600">{t("cars.loadError")}</p>;
   }
 
-  if (model.status === "confirmed") {
+  if (model.status === "paymentSuccess" || model.status === "paymentCancelled") {
+    const success = model.status === "paymentSuccess";
     return (
-      <div className="flex flex-col items-center gap-6 py-8 text-center">
-        <p className="text-base text-zinc-900">{t("confirm.message")}</p>
+      <div className="flex flex-col items-center gap-4 py-8 text-center">
+        <h2 className="text-xl font-semibold text-zinc-900">
+          {t(success ? "payment.successTitle" : "payment.cancelledTitle")}
+        </h2>
+        <p className="max-w-md text-sm leading-relaxed text-zinc-600">
+          {t(success ? "payment.successMessage" : "payment.cancelledMessage")}
+        </p>
         <button
           type="button"
           onClick={model.onBackHome}
-          className="bg-zinc-900 px-6 py-2.5 text-sm font-medium text-white"
+          className="mt-2 bg-zinc-900 px-6 py-2.5 text-sm font-medium text-white"
+        >
+          {t("confirm.backHome")}
+        </button>
+      </div>
+    );
+  }
+
+  if (model.status === "confirmed") {
+    return (
+      <div className="flex flex-col items-center gap-4 py-8 text-center">
+        <h2 className="text-xl font-semibold text-zinc-900">
+          {t("confirm.title")}
+        </h2>
+        <p className="max-w-md text-sm leading-relaxed text-zinc-600">
+          {model.emailSent
+            ? t("confirm.emailSent", { email: model.bookedEmail })
+            : t("confirm.emailFailed")}
+        </p>
+        <p className="max-w-md text-xs text-zinc-500">{t("confirm.holdNote")}</p>
+        {model.checkoutUrl && (
+          <a
+            href={model.checkoutUrl}
+            className="mt-2 bg-zinc-900 px-6 py-2.5 text-sm font-medium text-white"
+          >
+            {t("confirm.payNow")}
+          </a>
+        )}
+        <button
+          type="button"
+          onClick={model.onBackHome}
+          className="text-sm text-zinc-600 underline underline-offset-4"
         >
           {t("confirm.backHome")}
         </button>
@@ -249,6 +286,9 @@ export function BookingFormView({ model }: BookingFormViewProps) {
               >
                 {model.submitting ? t("book.submitting") : t("book.label")}
               </button>
+              <p className="mt-2 text-xs text-zinc-500">
+                {t("book.paymentNote")}
+              </p>
               {model.submitError && (
                 <p className="mt-2 text-sm text-red-600">{model.submitError}</p>
               )}

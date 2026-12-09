@@ -27,12 +27,24 @@ create table if not exists public.bookings (
   status text not null default 'pending'
     check (status in ('pending', 'confirmed', 'cancelled')),
   created_at timestamptz not null default now(),
+  -- Stripe billing (see supabase/migrations/20261208_stripe_payments.sql)
+  locale text,
+  amount_total numeric(10, 2),
+  stripe_checkout_session_id text,
+  stripe_payment_intent_id text,
+  payment_link_sent_at timestamptz,
+  paid_at timestamptz,
+  confirmation_sent_at timestamptz,
   constraint bookings_valid_range check (end_date >= start_date)
 );
 
 create index if not exists bookings_car_active_dates_idx
   on public.bookings (car_id, start_date, end_date)
   where status in ('pending', 'confirmed');
+
+create unique index if not exists bookings_stripe_checkout_session_id_key
+  on public.bookings (stripe_checkout_session_id)
+  where stripe_checkout_session_id is not null;
 
 -- Optional: block public direct access; API uses service role.
 alter table public.cars enable row level security;
