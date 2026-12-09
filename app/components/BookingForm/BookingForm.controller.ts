@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import type { BookingPayload, BookingResponse, Car } from "@/app/lib/types";
+import { api, ApiError } from "@/app/lib/apiClient";
+import type { BookingPayload, Car } from "@/app/lib/types";
 import {
   CURRENCY_CODES,
   formatMoney,
@@ -65,16 +66,11 @@ export function useBookingFormController(): BookingFormViewModel {
     let cancelled = false;
     async function load() {
       try {
-        const [res, statusRes] = await Promise.all([
-          fetch("/api/cars"),
-          fetch("/api/payments/status").catch(() => null),
+        const [data, status] = await Promise.all([
+          api.listCars(),
+          // Fail closed: if the status check itself fails, do not offer booking.
+          api.paymentStatus().catch(() => null),
         ]);
-        if (!res.ok) throw new Error("load failed");
-        const data: Car[] = await res.json();
-        // Fail closed: if the status check itself fails, do not offer booking.
-        const status = statusRes?.ok
-          ? ((await statusRes.json()) as { ready?: boolean })
-          : null;
         if (!cancelled) {
           setCars(data);
           setPaymentsReady(status?.ready === true);
@@ -190,28 +186,17 @@ export function useBookingFormController(): BookingFormViewModel {
     setSubmitErrorKey(null);
 
     try {
-      const res = await fetch("/api/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (!res.ok) {
-        const data = (await res.json().catch(() => null)) as {
-          errorCode?: string;
-        } | null;
-        if (data?.errorCode === "PAYMENTS_UNAVAILABLE") setPaymentsReady(false);
-        setSubmitErrorKey(
-          (data?.errorCode && BOOKING_ERROR_CODE_KEYS[data.errorCode]) ||
-            "book.errorFailed"
-        );
-        return;
-      }
-      const data = (await res.json()) as BookingResponse;
+      const data = await api.createBooking(payload);
       setCheckoutUrl(data.checkoutUrl);
       setBookedEmail(payload.customer.email);
       setConfirmed(true);
-    } catch {
-      setSubmitErrorKey("book.errorGeneric");
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.errorCode === "NETWORK_ERROR") {
+        setSubmitErrorKey("book.errorGeneric");
+        return;
+      }
+      if (err.errorCode === "PAYMENTS_UNAVAILABLE") setPaymentsReady(false);
+      setSubmitErrorKey(BOOKING_ERROR_CODE_KEYS[err.errorCode] ?? "book.errorFailed");
     } finally {
       setSubmitting(false);
     }

@@ -92,6 +92,10 @@ export const dictionaries = {
     "confirm.title": "Your car is reserved — one last step",
     "confirm.emailSent":
       "We have sent a secure payment link to {email}. Pay now below or from the email to confirm your booking.",
+    "book.errorRateLimited":
+      "Too many booking attempts. Please wait a minute and try again.",
+    "book.errorBusy":
+      "Many people are booking this car right now, so nothing was booked or charged. Please try again in a moment.",
     "book.errorEmailFailed":
       "We could not send your payment link by email, so nothing was booked or charged. Please check your email address and try again, or contact us on WhatsApp or by email.",
     "unavailable.title": "Online booking is temporarily unavailable",
@@ -196,6 +200,10 @@ export const dictionaries = {
     "confirm.title": "Votre voiture est réservée — dernière étape",
     "confirm.emailSent":
       "Nous avons envoyé un lien de paiement sécurisé à {email}. Payez ci-dessous ou depuis l’e-mail pour confirmer votre réservation.",
+    "book.errorRateLimited":
+      "Trop de tentatives de réservation. Merci de patienter une minute avant de réessayer.",
+    "book.errorBusy":
+      "Beaucoup de personnes réservent cette voiture en ce moment : rien n’a été réservé ni débité. Merci de réessayer dans un instant.",
     "book.errorEmailFailed":
       "Nous n’avons pas pu envoyer votre lien de paiement par e-mail : rien n’a été réservé ni débité. Vérifiez votre adresse e-mail et réessayez, ou contactez-nous sur WhatsApp ou par e-mail.",
     "unavailable.title": "La réservation en ligne est momentanément indisponible",
