@@ -1,7 +1,8 @@
 /**
  * Tiny in-memory stand-in for the Supabase query builder, covering only the
- * calls the API routes make (select / insert / update + eq / in / or +
- * single / maybeSingle). Lets tests assert on real row state.
+ * calls the app makes (select / insert / update + eq / in / or / lte / gte /
+ * limit + single / maybeSingle, and embeds like "*, cars(name)").
+ * Lets tests assert on real row state and on how many round trips ran.
  */
 type Row = Record<string, unknown>;
 type Filter = (row: Row) => boolean;
@@ -11,6 +12,8 @@ export type FakeDb = {
   tables: Record<string, Row[]>;
   /** Make the next query on `table` (optionally a given operation) fail. */
   failNext: (table: string, op?: "select" | "insert" | "update") => void;
+  /** Every executed query as "table:op", in order (one entry = one round trip). */
+  queries: string[];
   client: { from: (table: string) => QueryBuilder };
 };
 
@@ -37,6 +40,8 @@ class QueryBuilder implements PromiseLike<Result> {
   private payload: Row | null = null;
   private returning = false;
   private mode: "many" | "single" | "maybeSingle" = "many";
+  private embeds: string[] = [];
+  private max: number | null = null;
 
   constructor(
     private db: FakeDb,
@@ -44,8 +49,10 @@ class QueryBuilder implements PromiseLike<Result> {
     private failures: Map<string, string>
   ) {}
 
-  select() {
+  select(columns = "*") {
     if (this.op !== "select") this.returning = true;
+    // "*, cars(name)" embeds the related row through <singular>_id.
+    this.embeds = [...columns.matchAll(/(\w+)\(([^)]*)\)/g)].map((m) => m[1]);
     return this;
   }
   insert(row: Row) {
@@ -70,10 +77,19 @@ class QueryBuilder implements PromiseLike<Result> {
     this.filters.push(parseOr(expr));
     return this;
   }
+  lte(col: string, value: string) {
+    this.filters.push((r) => String(r[col]) <= value);
+    return this;
+  }
+  gte(col: string, value: string) {
+    this.filters.push((r) => String(r[col]) >= value);
+    return this;
+  }
   order() {
     return this;
   }
-  limit() {
+  limit(n: number) {
+    this.max = n;
     return this;
   }
   single() {
@@ -85,7 +101,18 @@ class QueryBuilder implements PromiseLike<Result> {
     return this;
   }
 
+  private withEmbeds(row: Row): Row {
+    const out = { ...row };
+    for (const rel of this.embeds) {
+      const fk = `${rel.replace(/s$/, "")}_id`;
+      const related = (this.db.tables[rel] ?? []).find((r) => r.id === row[fk]);
+      out[rel] = related ? { ...related } : null;
+    }
+    return out;
+  }
+
   private run(): Result {
+    this.db.queries.push(`${this.table}:${this.op}`);
     for (const key of [`${this.table}:${this.op}`, `${this.table}:*`]) {
       if (this.failures.has(key)) {
         const message = this.failures.get(key)!;
@@ -111,7 +138,8 @@ class QueryBuilder implements PromiseLike<Result> {
       out = matches();
     }
 
-    const copies = out.map((r) => ({ ...r }));
+    if (this.max !== null) out = out.slice(0, this.max);
+    const copies = out.map((r) => this.withEmbeds(r));
     if (this.mode === "single") {
       return copies.length === 1
         ? { data: copies[0], error: null }
@@ -134,6 +162,7 @@ export function createFakeDb(tables: Record<string, Row[]> = {}): FakeDb {
   const db: FakeDb = {
     tables,
     failNext: (table, op) => failures.set(`${table}:${op ?? "*"}`, "simulated failure"),
+    queries: [],
     client: { from: (table: string) => new QueryBuilder(db, table, failures) },
   };
   return db;

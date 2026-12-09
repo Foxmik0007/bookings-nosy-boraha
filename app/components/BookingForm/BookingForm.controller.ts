@@ -31,6 +31,7 @@ export function useBookingFormController(): BookingFormViewModel {
   const [cars, setCars] = useState<Car[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
+  const [paymentsReady, setPaymentsReady] = useState(true);
 
   const [currency, setCurrency] = useState<Currency>("EUR");
   const [selectedCarId, setSelectedCarId] = useState<string | null>(null);
@@ -50,7 +51,6 @@ export function useBookingFormController(): BookingFormViewModel {
   );
   const [confirmed, setConfirmed] = useState(false);
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
-  const [emailSent, setEmailSent] = useState(false);
   const [bookedEmail, setBookedEmail] = useState("");
   // Stripe sends the customer back with ?payment=success|cancelled.
   const paymentFromUrl = useSyncExternalStore(
@@ -65,11 +65,19 @@ export function useBookingFormController(): BookingFormViewModel {
     let cancelled = false;
     async function load() {
       try {
-        const res = await fetch("/api/cars");
+        const [res, statusRes] = await Promise.all([
+          fetch("/api/cars"),
+          fetch("/api/payments/status").catch(() => null),
+        ]);
         if (!res.ok) throw new Error("load failed");
         const data: Car[] = await res.json();
+        // Fail closed: if the status check itself fails, do not offer booking.
+        const status = statusRes?.ok
+          ? ((await statusRes.json()) as { ready?: boolean })
+          : null;
         if (!cancelled) {
           setCars(data);
+          setPaymentsReady(status?.ready === true);
           setLoading(false);
         }
       } catch {
@@ -128,7 +136,6 @@ export function useBookingFormController(): BookingFormViewModel {
   function handleBackHome() {
     setPaymentDismissed(true);
     setCheckoutUrl(null);
-    setEmailSent(false);
     setBookedEmail("");
     const url = new URL(window.location.href);
     url.searchParams.delete("payment");
@@ -192,6 +199,7 @@ export function useBookingFormController(): BookingFormViewModel {
         const data = (await res.json().catch(() => null)) as {
           errorCode?: string;
         } | null;
+        if (data?.errorCode === "PAYMENTS_UNAVAILABLE") setPaymentsReady(false);
         setSubmitErrorKey(
           (data?.errorCode && BOOKING_ERROR_CODE_KEYS[data.errorCode]) ||
             "book.errorFailed"
@@ -200,7 +208,6 @@ export function useBookingFormController(): BookingFormViewModel {
       }
       const data = (await res.json()) as BookingResponse;
       setCheckoutUrl(data.checkoutUrl);
-      setEmailSent(data.emailSent);
       setBookedEmail(payload.customer.email);
       setConfirmed(true);
     } catch {
@@ -218,6 +225,8 @@ export function useBookingFormController(): BookingFormViewModel {
     ? "loading"
     : loadFailed
       ? "error"
+      : !paymentsReady
+      ? "unavailable"
       : confirmed
         ? "confirmed"
         : "ready";
@@ -268,7 +277,6 @@ export function useBookingFormController(): BookingFormViewModel {
     submitting,
     submitError: submitErrorKey ? t(submitErrorKey) : null,
     checkoutUrl,
-    emailSent,
     bookedEmail,
     onCurrencyChange: handleCurrencyChange,
     onSelectCar: handleSelectCar,

@@ -5,6 +5,8 @@ import { daysFromNow } from "@/tests/helpers/dates";
 const h = vi.hoisted(() => ({
   db: null as unknown as FakeDb,
   createSession: vi.fn(),
+  expireSession: vi.fn(),
+  listEndpoints: vi.fn(),
   sendEmail: vi.fn(),
 }));
 
@@ -12,10 +14,15 @@ vi.mock("@/app/lib/supabase/admin", () => ({ getSupabaseAdmin: () => h.db.client
 vi.mock("@/app/lib/mailer", () => ({ sendEmail: h.sendEmail }));
 vi.mock("@/app/lib/stripe", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/app/lib/stripe")>()),
-  getStripe: () => ({ checkout: { sessions: { create: h.createSession } } }),
+  getStripe: () => ({
+    checkout: { sessions: { create: h.createSession, expire: h.expireSession } },
+    webhookEndpoints: { list: h.listEndpoints },
+  }),
 }));
 
 import { POST } from "@/app/api/bookings/route";
+import { resetPaymentReadinessCache } from "@/app/lib/paymentReadiness";
+import { READY_ENV, endpoint } from "@/tests/helpers/readyEnv";
 
 const START = daysFromNow(10);
 const END = daysFromNow(12); // 3 days
@@ -46,7 +53,13 @@ function post(payload: unknown) {
 const bookings = () => h.db.tables.bookings;
 
 beforeEach(() => {
+  for (const [k, v] of Object.entries(READY_ENV)) vi.stubEnv(k, v);
   vi.stubEnv("APP_URL", "https://bookings.example.com/");
+  resetPaymentReadinessCache();
+  h.listEndpoints.mockReset().mockResolvedValue({
+    data: [endpoint("https://bookings.example.com/api/stripe/webhook")],
+  });
+  h.expireSession.mockReset().mockResolvedValue({ status: "expired" });
   h.db = createFakeDb({ cars: CARS.map((c) => ({ ...c })), bookings: [] });
   h.createSession.mockReset().mockResolvedValue({
     id: "cs_test_123",
@@ -97,6 +110,43 @@ describe("POST /api/bookings: validation", () => {
     ];
     const res = await post(body());
     expect(res.status).toBe(200);
+  });
+});
+
+describe("POST /api/bookings: fail-closed pre-flight", () => {
+  it.each([
+    ["webhook secret is a publishable key", { STRIPE_WEBHOOK_SECRET: "pk_test_123" }],
+    ["webhook secret missing", { STRIPE_WEBHOOK_SECRET: "" }],
+    ["Supabase service role key missing", { SUPABASE_SERVICE_ROLE_KEY: "" }],
+    ["Resend key missing", { RESEND_API_KEY: "" }],
+    ["resend.dev sender without a test recipient", { EMAIL_FROM: "X <onboarding@resend.dev>", EMAIL_TEST_RECIPIENT: "" }],
+    ["test recipient in production", { VERCEL_ENV: "production", EMAIL_TEST_RECIPIENT: "me@example.com" }],
+  ])("refuses to book when %s: nothing saved, no Stripe session", async (_name, envOverrides) => {
+    for (const [k, v] of Object.entries(envOverrides)) vi.stubEnv(k, v);
+    const res = await post(body());
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ errorCode: "PAYMENTS_UNAVAILABLE" });
+    expect(bookings()).toHaveLength(0);
+    expect(h.createSession).not.toHaveBeenCalled();
+    expect(h.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no endpoint is registered for this app", []],
+    ["the endpoint is disabled", [{ ...endpoint("https://bookings.example.com/api/stripe/webhook"), status: "disabled" }]],
+    ["the endpoint points elsewhere", [endpoint("https://other.example.com/api/stripe/webhook")]],
+  ])("refuses to book when %s", async (_name, data) => {
+    h.listEndpoints.mockResolvedValue({ data });
+    const res = await post(body());
+    expect(res.status).toBe(503);
+    expect(bookings()).toHaveLength(0);
+    expect(h.createSession).not.toHaveBeenCalled();
+  });
+
+  it("validates the input before checking payment readiness", async () => {
+    vi.stubEnv("STRIPE_WEBHOOK_SECRET", "");
+    const res = await post(body({ pickupTime: "15:00" }));
+    expect(res.status).toBe(400);
   });
 });
 
@@ -175,6 +225,8 @@ describe("POST /api/bookings: automated billing", () => {
     vi.stubEnv("APP_URL", "");
     await post(body());
     expect(h.createSession.mock.calls[0][0].success_url).toMatch(/^http:\/\/localhost:3000\/\?payment=success/);
+    // localhost uses `stripe listen`, so no registered endpoint is required
+    expect(h.listEndpoints).not.toHaveBeenCalled();
   });
 
   it("cancels the booking (releasing the dates) when Stripe fails", async () => {
@@ -184,19 +236,55 @@ describe("POST /api/bookings: automated billing", () => {
     expect(await res.json()).toEqual({ errorCode: "PAYMENT_SETUP_FAILED" });
     expect(bookings()[0].status).toBe("cancelled");
     expect(h.sendEmail).not.toHaveBeenCalled();
+    expect(h.expireSession).not.toHaveBeenCalled(); // no session was created
 
     // The same dates can be booked again straight away.
     h.createSession.mockResolvedValue({ id: "cs_test_2", url: "https://checkout.stripe.com/2" });
     expect((await post(body())).status).toBe(200);
   });
 
-  it("still returns the payment link when the email fails", async () => {
-    h.sendEmail.mockRejectedValue(new Error("Resend 403"));
+  it("keeps the booking payable if only the final bookkeeping write fails", async () => {
+    // The email is already out with a valid link; the webhook finds the booking
+    // through metadata.booking_id, and expiry can release it (session id null).
+    h.db.failNext("bookings", "update");
     const res = await post(body());
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ emailSent: false, checkoutUrl: expect.any(String) });
+    expect(h.expireSession).not.toHaveBeenCalled();
     expect(bookings()[0].status).toBe("pending");
+    expect(bookings()[0].stripe_checkout_session_id).toBeUndefined();
+  });
+
+  it("expires the session if Stripe returns one without a URL", async () => {
+    h.createSession.mockResolvedValue({ id: "cs_test_nourl", url: null });
+    const res = await post(body());
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ errorCode: "PAYMENT_SETUP_FAILED" });
+    expect(h.expireSession).toHaveBeenCalledWith("cs_test_nourl");
+    expect(bookings()[0].status).toBe("cancelled");
+  });
+
+  it("never hands out a link when the email fails: link expired, booking cancelled", async () => {
+    h.sendEmail.mockRejectedValue(new Error("Resend 403: domain not verified"));
+    const res = await post(body());
+    expect(res.status).toBe(502);
+    const json = await res.json();
+    expect(json).toEqual({ errorCode: "EMAIL_FAILED" });
+    expect(JSON.stringify(json)).not.toContain("checkout.stripe.com");
+    expect(h.expireSession).toHaveBeenCalledWith("cs_test_123");
+    expect(bookings()[0].status).toBe("cancelled");
     expect(bookings()[0].payment_link_sent_at).toBeUndefined();
+
+    // Dates are free again for the next attempt.
+    h.sendEmail.mockResolvedValue(undefined);
+    expect((await post(body())).status).toBe(200);
+  });
+
+  it("still cancels the booking if expiring the Stripe session fails", async () => {
+    h.sendEmail.mockRejectedValue(new Error("Resend down"));
+    h.expireSession.mockRejectedValue(new Error("Stripe down"));
+    const res = await post(body());
+    expect(res.status).toBe(502);
+    expect(bookings()[0].status).toBe("cancelled");
   });
 
   it("returns SERVER_ERROR when the booking cannot be saved", async () => {
@@ -205,5 +293,29 @@ describe("POST /api/bookings: automated billing", () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ errorCode: "SERVER_ERROR" });
     expect(h.createSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/bookings: efficiency", () => {
+  it("uses 4 queries: 2 parallel reads, the insert, and one final write", async () => {
+    await post(body());
+    expect(h.db.queries).toEqual(["cars:select", "bookings:select", "bookings:insert", "bookings:update"]);
+  });
+
+  it("runs the readiness check and both lookups in parallel", async () => {
+    let releaseStripe!: (v: unknown) => void;
+    h.listEndpoints.mockReturnValue(new Promise((r) => (releaseStripe = r)));
+    const pending = post(body());
+    await new Promise((r) => setTimeout(r, 0));
+    // Stripe hasn't answered yet, but both DB reads have already run.
+    expect(h.db.queries).toEqual(["cars:select", "bookings:select"]);
+    releaseStripe({ data: [endpoint("https://bookings.example.com/api/stripe/webhook")] });
+    expect((await pending).status).toBe(200);
+  });
+
+  it("caches the Stripe endpoint check across bookings", async () => {
+    await post(body());
+    await post(body({ carId: "civic" }));
+    expect(h.listEndpoints).toHaveBeenCalledTimes(1);
   });
 });

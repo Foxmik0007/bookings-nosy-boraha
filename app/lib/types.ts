@@ -30,5 +30,6 @@ export type BookingResponse = {
   bookingId: string;
   /** Stripe Checkout URL (also emailed to the customer). */
   checkoutUrl: string;
-  emailSent: boolean;
+  /** Always true: the link is only returned once it has been emailed. */
+  emailSent: true;
 };

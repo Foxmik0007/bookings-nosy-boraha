@@ -23,6 +23,19 @@ export function BookingFormView({ model }: BookingFormViewProps) {
     return <p className="text-sm text-red-600">{t("cars.loadError")}</p>;
   }
 
+  if (model.status === "unavailable") {
+    return (
+      <div className="flex flex-col items-center gap-3 py-8 text-center" role="alert">
+        <h2 className="text-xl font-semibold text-zinc-900">
+          {t("unavailable.title")}
+        </h2>
+        <p className="max-w-md text-sm leading-relaxed text-zinc-600">
+          {t("unavailable.message")}
+        </p>
+      </div>
+    );
+  }
+
   if (model.status === "paymentSuccess" || model.status === "paymentCancelled") {
     const success = model.status === "paymentSuccess";
     return (
@@ -51,9 +64,7 @@ export function BookingFormView({ model }: BookingFormViewProps) {
           {t("confirm.title")}
         </h2>
         <p className="max-w-md text-sm leading-relaxed text-zinc-600">
-          {model.emailSent
-            ? t("confirm.emailSent", { email: model.bookedEmail })
-            : t("confirm.emailFailed")}
+          {t("confirm.emailSent", { email: model.bookedEmail })}
         </p>
         <p className="max-w-md text-xs text-zinc-500">{t("confirm.holdNote")}</p>
         {model.checkoutUrl && (

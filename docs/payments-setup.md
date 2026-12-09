@@ -17,11 +17,60 @@
 The customer is charged in the currency they selected, using the fixed rates in `app/lib/currency.ts`
 (the same total shown on the page).
 
+## Code map
+
+Route files are thin HTTP adapters; the logic lives in focused modules:
+
+| Module | Responsibility |
+|--------|----------------|
+| `app/api/bookings/route.ts` | read JSON → `parseBookingRequest` → `createBooking` → response |
+| `app/api/stripe/webhook/route.ts` | `resolveWebhookEvent` → `applyCheckoutEvent` → 200 / 400 / 500 |
+| `app/api/cars/route.ts` | cars + upcoming booked ranges (parallel) → calendar data |
+| `app/lib/api/errors.ts` | error codes, HTTP status mapping, `BookingError` |
+| `app/lib/bookings/validation.ts` | pure request validation/normalization |
+| `app/lib/bookings/repository.ts` | every Supabase query (one round trip each) |
+| `app/lib/bookings/createBooking.ts` | booking orchestration + rollback (fail closed) |
+| `app/lib/bookings/fulfillment.ts` | confirm / release bookings from Stripe events |
+| `app/lib/payments/checkout.ts` | Stripe Checkout create / expire |
+| `app/lib/payments/webhookEvent.ts` | signature verification + Stripe API recovery |
+| `app/lib/paymentReadiness.ts` | pre-flight configuration checks |
+| `app/lib/notifications.ts` | customer / team emails and alerts |
+
+Service calls per operation:
+
+| Operation | Round trips |
+|-----------|-------------|
+| Create booking | `[readiness ‖ car ‖ conflict]` → insert → Stripe → email → 1 update (the endpoint check is cached 5 min) |
+| Confirm payment | 1 conditional update returning the booking **with the car name** → customer ‖ team emails → 1 update |
+| Release expired | 1 conditional update |
+| `GET /api/cars` | `cars ‖ upcoming bookings` |
+
+The date-conflict check runs in the database (`start_date <= end`, `end_date >= start`, `limit 1`)
+instead of downloading every booking of the car.
+
+## Fail-closed safeguards
+
+Either the whole flow works, or the customer gets an error and **no payment link exists**:
+
+1. **Pre-flight** (`app/lib/paymentReadiness.ts`), run before anything is saved, and on page load via
+   `GET /api/payments/status` (the page then shows "online booking unavailable, contact us"). It requires:
+   - `SUPABASE_SERVICE_ROLE_KEY`, a Stripe `sk_`/`rk_` key, a `whsec_` webhook secret, a `re_` Resend key, `EMAIL_FROM`
+   - an email setup that reaches customers: `onboarding@resend.dev` only works with `EMAIL_TEST_RECIPIENT`,
+     and `EMAIL_TEST_RECIPIENT` is **refused in production** (`VERCEL_ENV=production`), since customers would get nothing
+   - an **enabled Stripe webhook endpoint at `APP_URL/api/stripe/webhook`** with the 4 checkout events
+     (skipped for `localhost`, which uses `stripe listen`). A restricted key needs *Webhook Endpoints: Read*.
+   Problems are logged as `Online payments are NOT ready: ...` in the server logs.
+2. **Email before link**: the link is returned only after the email is accepted. If the email fails, the Stripe
+   session is expired (it can no longer be paid) and the booking is cancelled.
+3. **Wrong webhook secret can't lose a payment**: if a signature fails, the event is fetched from the Stripe API by id.
+   Genuine events are processed normally and the team gets an "[Action needed] Stripe webhook secret is wrong" email;
+   forged events (unknown to Stripe) are rejected with 400. A restricted key needs *Events: Read*.
+
 ## One-time setup
 
 1. **Database**: run `supabase/migrations/20261208_stripe_payments.sql` in the Supabase SQL Editor.
 2. **Stripe**
-   - Create a restricted key with *Checkout Sessions: Write* → `STRIPE_SECRET_KEY`.
+   - Create a restricted key with *Checkout Sessions: Write*, *Webhook Endpoints: Read* and *Events: Read* → `STRIPE_SECRET_KEY`.
    - Developers → Webhooks → Add endpoint `https://bookings-nosy-boraha.vercel.app/api/stripe/webhook` with events
      `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
      `checkout.session.async_payment_failed`, `checkout.session.expired`.
@@ -61,7 +110,8 @@ EMAIL_TEST_RECIPIENT=volana.design@gmail.com   # every email is redirected here
 
 `onboarding@resend.dev` can only deliver to the Resend account owner, so `EMAIL_TEST_RECIPIENT`
 sends every email there; the subject starts with `[TEST → <real recipient>]`.
-**Remove `EMAIL_TEST_RECIPIENT` and switch `EMAIL_FROM` to your domain before going live.**
+**Remove `EMAIL_TEST_RECIPIENT` and switch `EMAIL_FROM` to your domain before going live**: in production,
+bookings are refused while `EMAIL_TEST_RECIPIENT` is set. Preview deployments allow it, so you can test there.
 
 ```bash
 stripe listen --forward-to localhost:3000/api/stripe/webhook   # its whsec_ goes in STRIPE_WEBHOOK_SECRET
