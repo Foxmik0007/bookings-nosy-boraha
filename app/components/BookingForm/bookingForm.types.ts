@@ -15,6 +15,8 @@ export const BOOKING_ERROR_CODE_KEYS: Record<string, MessageKey> = {
   CAR_NOT_FOUND: "book.errorCarNotFound",
   DATE_CONFLICT: "book.errorDateConflict",
   PAYMENT_SETUP_FAILED: "book.errorPaymentSetup",
+  PAYMENTS_UNAVAILABLE: "book.errorPaymentSetup",
+  EMAIL_FAILED: "book.errorEmailFailed",
   SERVER_ERROR: "book.errorGeneric",
 };
 
@@ -36,6 +38,7 @@ export type BookingFormViewModel = {
     | "error"
     | "confirmed"
     | "ready"
+    | "unavailable"
     | "paymentSuccess"
     | "paymentCancelled";
   currency: Currency;
@@ -61,8 +64,6 @@ export type BookingFormViewModel = {
   submitError: string | null;
   /** Stripe Checkout URL returned after booking. */
   checkoutUrl: string | null;
-  /** Whether the payment link email was sent. */
-  emailSent: boolean;
   bookedEmail: string;
   onCurrencyChange: (currency: Currency) => void;
   onSelectCar: (id: string) => void;

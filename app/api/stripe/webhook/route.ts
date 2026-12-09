@@ -22,51 +22,136 @@ import type { DbBooking } from "@/app/lib/supabase/types";
  *
  * Every step is idempotent, so Stripe retries (we return 500 on failure)
  * finish the job without double-confirming or double-emailing.
+ *
+ * If the signature does not verify (e.g. a wrong STRIPE_WEBHOOK_SECRET), the
+ * event is re-fetched from the Stripe API and processed if it is genuine, so
+ * a configuration mistake can never leave a paid booking unconfirmed.
  */
+const HANDLED_EVENTS = new Set([
+  "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
+  "checkout.session.async_payment_failed",
+  "checkout.session.expired",
+]);
+
 export async function POST(request: Request) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   const signature = request.headers.get("stripe-signature");
-  if (!secret || !signature) {
-    return new Response("Webhook not configured or signature missing", {
-      status: 400,
-    });
-  }
 
   // Signature verification needs the raw, unparsed body.
   const payload = await request.text();
-  let event: Stripe.Event;
-  try {
-    event = getStripe().webhooks.constructEvent(payload, signature, secret);
-  } catch (err) {
-    console.error("Stripe webhook signature verification failed:", err);
-    return new Response("Invalid signature", { status: 400 });
+  let event: Stripe.Event | null = null;
+  if (secret && signature) {
+    try {
+      event = getStripe().webhooks.constructEvent(payload, signature, secret);
+    } catch (err) {
+      console.error("Stripe webhook signature verification failed:", (err as Error).message);
+    }
+  } else {
+    console.error("Stripe webhook received without STRIPE_WEBHOOK_SECRET or stripe-signature.");
+  }
+
+  if (!event) {
+    // A misconfigured secret must never lose a paid booking. If the event
+    // really exists in our Stripe account, process the copy fetched from the
+    // API (authenticated with our secret key) and alert the team.
+    event = await recoverEventFromStripe(payload);
+    if (!event) {
+      return new Response("Invalid signature", { status: 400 });
+    }
   }
 
   try {
-    switch (event.type) {
-      case "checkout.session.completed":
-      case "checkout.session.async_payment_succeeded": {
-        const session = event.data.object;
-        // Delayed payment methods complete while still unpaid; wait for
-        // async_payment_succeeded in that case.
-        if (session.payment_status === "unpaid") break;
-        await confirmBooking(session);
-        break;
-      }
-      case "checkout.session.async_payment_failed":
-      case "checkout.session.expired": {
-        await releaseBooking(event.data.object, event.type);
-        break;
-      }
-      default:
-        break;
-    }
+    await handleEvent(event);
   } catch (err) {
     console.error(`Stripe webhook ${event.type} (${event.id}) failed:`, err);
     return new Response("Webhook handler failed", { status: 500 });
   }
 
   return Response.json({ received: true });
+}
+
+async function handleEvent(event: Stripe.Event) {
+  switch (event.type) {
+    case "checkout.session.completed":
+    case "checkout.session.async_payment_succeeded": {
+      const session = event.data.object;
+      // Delayed payment methods complete while still unpaid; wait for
+      // async_payment_succeeded in that case.
+      if (session.payment_status === "unpaid") break;
+      await confirmBooking(session);
+      break;
+    }
+    case "checkout.session.async_payment_failed":
+    case "checkout.session.expired": {
+      await releaseBooking(event.data.object, event.type);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+/**
+ * Fallback for requests whose signature did not verify. Only events we handle
+ * and that Stripe itself returns for the given id are trusted; forged bodies
+ * are rejected because the id does not exist in our account.
+ */
+async function recoverEventFromStripe(payload: string): Promise<Stripe.Event | null> {
+  let claimed: { id?: unknown; type?: unknown };
+  try {
+    claimed = JSON.parse(payload);
+  } catch {
+    return null;
+  }
+  if (
+    typeof claimed.id !== "string" ||
+    !/^evt_[A-Za-z0-9]+$/.test(claimed.id) ||
+    typeof claimed.type !== "string" ||
+    !HANDLED_EVENTS.has(claimed.type)
+  ) {
+    return null;
+  }
+
+  let event: Stripe.Event;
+  try {
+    event = await getStripe().events.retrieve(claimed.id);
+  } catch {
+    return null;
+  }
+  if (!HANDLED_EVENTS.has(event.type)) return null;
+
+  console.error(
+    `ACTION NEEDED: STRIPE_WEBHOOK_SECRET does not match the Stripe endpoint's signing secret. ` +
+      `Event ${event.id} was verified through the Stripe API instead. Update the secret and redeploy.`
+  );
+  await alertStaff(
+    "Stripe webhook secret is wrong",
+    `A genuine Stripe event (${event.id}, ${event.type}) failed signature verification, so STRIPE_WEBHOOK_SECRET ` +
+      `does not match the webhook endpoint's signing secret. The event was verified through the Stripe API and ` +
+      `processed normally, but please copy the endpoint's signing secret (Stripe Dashboard → Developers → Webhooks) ` +
+      `into STRIPE_WEBHOOK_SECRET and redeploy.`,
+    // One alert per event: Stripe retries of the same event are deduplicated,
+    // and the body is identical for a given key (Resend rejects mismatches).
+    `webhook-secret-mismatch/${event.id}`
+  );
+  return event;
+}
+
+async function alertStaff(subject: string, text: string, idempotencyKey: string) {
+  const staffEmail = process.env.STAFF_NOTIFICATION_EMAIL;
+  if (!staffEmail) return;
+  try {
+    await sendEmail({
+      to: staffEmail,
+      subject: `[Action needed] ${subject}`,
+      text,
+      html: `<p>${text.replace(/[<>&]/g, "")}</p>`,
+      idempotencyKey,
+    });
+  } catch (err) {
+    console.error("staff alert email failed:", err);
+  }
 }
 
 function bookingIdFrom(session: Stripe.Checkout.Session): string | null {

@@ -2,10 +2,23 @@ import Stripe from "stripe";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CARS, createFakeDb, type FakeDb } from "@/tests/helpers/fakeSupabase";
 
-const h = vi.hoisted(() => ({ db: null as unknown as FakeDb, sendEmail: vi.fn() }));
+const h = vi.hoisted(() => ({
+  db: null as unknown as FakeDb,
+  sendEmail: vi.fn(),
+  retrieveEvent: vi.fn(),
+}));
 
 vi.mock("@/app/lib/supabase/admin", () => ({ getSupabaseAdmin: () => h.db.client }));
 vi.mock("@/app/lib/mailer", () => ({ sendEmail: h.sendEmail }));
+// Real signature verification, but no network: events.retrieve is mocked.
+vi.mock("@/app/lib/stripe", async (importOriginal) => {
+  const { default: StripeSdk } = await import("stripe");
+  const real = new StripeSdk("sk_test_dummy");
+  return {
+    ...(await importOriginal<typeof import("@/app/lib/stripe")>()),
+    getStripe: () => ({ webhooks: real.webhooks, events: { retrieve: h.retrieveEvent } }),
+  };
+});
 
 import { POST } from "@/app/api/stripe/webhook/route";
 
@@ -51,8 +64,12 @@ function session(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function deliver(type: string, object: unknown, opts: { secret?: string; signature?: string | null } = {}) {
-  const payload = JSON.stringify({ id: "evt_test", object: "event", type, data: { object } });
+function stripeEvent(type: string, object: unknown, id = "evt_test") {
+  return { id, object: "event", type, data: { object } };
+}
+
+function deliver(type: string, object: unknown, opts: { secret?: string; signature?: string | null; id?: string } = {}) {
+  const payload = JSON.stringify(stripeEvent(type, object, opts.id));
   const signature =
     opts.signature === undefined
       ? stripe.webhooks.generateTestHeaderString({ payload, secret: opts.secret ?? SECRET })
@@ -71,28 +88,72 @@ beforeEach(() => {
   vi.stubEnv("STAFF_NOTIFICATION_EMAIL", "team@example.com");
   h.db = createFakeDb({ cars: CARS.map((c) => ({ ...c })), bookings: [booking()] });
   h.sendEmail.mockReset().mockResolvedValue(undefined);
+  h.retrieveEvent.mockReset().mockRejectedValue(new Error("No such event"));
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
 describe("signature verification", () => {
-  it("rejects events signed with another secret", async () => {
-    const res = await deliver("checkout.session.completed", session(), { secret: "whsec_wrong" });
+  it("rejects forged events (bad signature and unknown to Stripe)", async () => {
+    const res = await deliver("checkout.session.completed", session(), { secret: "whsec_wrong", id: "evt_forged" });
     expect(res.status).toBe(400);
+    expect(h.retrieveEvent).toHaveBeenCalledWith("evt_forged");
     expect(row().status).toBe("pending");
+    expect(h.sendEmail).not.toHaveBeenCalled();
   });
-  it("rejects requests without a signature", async () => {
+  it("rejects requests without a signature that Stripe does not know", async () => {
     expect((await deliver("checkout.session.completed", session(), { signature: null })).status).toBe(400);
   });
-  it("rejects everything when STRIPE_WEBHOOK_SECRET is not set", async () => {
-    vi.stubEnv("STRIPE_WEBHOOK_SECRET", "");
-    expect((await deliver("checkout.session.completed", session())).status).toBe(400);
+  it("does not query Stripe for malformed or unhandled bodies", async () => {
+    for (const [type, id] of [["customer.created", "evt_1"], ["checkout.session.completed", "not-an-id"]]) {
+      const res = await deliver(type, session(), { secret: "whsec_wrong", id });
+      expect(res.status).toBe(400);
+    }
+    expect(h.retrieveEvent).not.toHaveBeenCalled();
   });
   it("acknowledges event types it does not handle", async () => {
     const res = await deliver("customer.created", { id: "cus_1", object: "customer" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ received: true });
+  });
+});
+
+describe("wrong STRIPE_WEBHOOK_SECRET (genuine Stripe event)", () => {
+  it.each([
+    ["the secret is wrong", { secret: "whsec_wrong" }],
+    ["the secret is a publishable key", { secret: "whsec_irrelevant" }, "pk_test_123"],
+    ["the secret is missing", {}, ""],
+  ] as const)("still confirms the paid booking when %s, and alerts the team", async (_n, opts, envSecret?: string) => {
+    if (envSecret !== undefined) vi.stubEnv("STRIPE_WEBHOOK_SECRET", envSecret);
+    const genuine = stripeEvent("checkout.session.completed", session(), "evt_genuine1");
+    h.retrieveEvent.mockResolvedValue(genuine);
+
+    const res = await deliver("checkout.session.completed", session(), { ...opts, id: "evt_genuine1" });
+    expect(res.status).toBe(200);
+    expect(row().status).toBe("confirmed");
+    expect(row().confirmation_sent_at).toEqual(expect.any(String));
+    const subjects = h.sendEmail.mock.calls.map((c) => c[0].subject);
+    expect(subjects[0]).toBe("[Action needed] Stripe webhook secret is wrong");
+    expect(sentTo()).toEqual(["team@example.com", "jane@example.com", "team@example.com"]);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("ACTION NEEDED"));
+  });
+
+  it("uses Stripe's copy of the event, not the unverified body", async () => {
+    // The body claims "paid", but Stripe says the session is still unpaid.
+    h.retrieveEvent.mockResolvedValue(
+      stripeEvent("checkout.session.completed", session({ payment_status: "unpaid" }), "evt_genuine2")
+    );
+    const res = await deliver("checkout.session.completed", session(), { secret: "whsec_wrong", id: "evt_genuine2" });
+    expect(res.status).toBe(200);
+    expect(row().status).toBe("pending");
+  });
+
+  it("uses the Stripe copy's type too", async () => {
+    h.retrieveEvent.mockResolvedValue(stripeEvent("customer.created", { id: "cus_1" }, "evt_genuine3"));
+    const res = await deliver("checkout.session.completed", session(), { secret: "whsec_wrong", id: "evt_genuine3" });
+    expect(res.status).toBe(400);
+    expect(row().status).toBe("pending");
   });
 });
 
@@ -220,3 +281,15 @@ describe.each(["checkout.session.expired", "checkout.session.async_payment_faile
     });
   }
 );
+
+describe("wrong-secret alert", () => {
+  it("uses one idempotency key per event so retries are deduplicated", async () => {
+    h.retrieveEvent.mockImplementation(async (id: string) =>
+      stripeEvent("checkout.session.completed", session({ payment_status: "unpaid" }), id)
+    );
+    await deliver("checkout.session.completed", session(), { secret: "whsec_wrong", id: "evt_a1" });
+    await deliver("checkout.session.completed", session(), { secret: "whsec_wrong", id: "evt_b2" });
+    const keys = h.sendEmail.mock.calls.map((c) => c[0].idempotencyKey);
+    expect(keys).toEqual(["webhook-secret-mismatch/evt_a1", "webhook-secret-mismatch/evt_b2"]);
+  });
+});

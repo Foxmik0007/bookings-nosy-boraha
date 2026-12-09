@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { appBaseUrl } from "@/app/lib/appUrl";
+import { checkPaymentReadiness } from "@/app/lib/paymentReadiness";
 import { isPickupTime, isSupportedCurrency } from "@/app/lib/booking";
 import { paymentLinkEmail } from "@/app/lib/bookingEmails";
 import type { Currency } from "@/app/lib/currency";
@@ -15,12 +17,6 @@ import { getSupabaseAdmin } from "@/app/lib/supabase/admin";
 import { ACTIVE_BOOKING_STATUSES } from "@/app/lib/supabase/types";
 import type { BookingPayload } from "@/app/lib/types";
 
-/** Base URL for Stripe redirects. Prefer APP_URL so links never use a preview host. */
-function appBaseUrl(request: Request): string {
-  const configured = process.env.APP_URL?.trim().replace(/\/+$/, "");
-  return configured || new URL(request.url).origin;
-}
-
 export type BookingErrorCode =
   | "INVALID_JSON"
   | "MISSING_FIELDS"
@@ -31,6 +27,8 @@ export type BookingErrorCode =
   | "CAR_NOT_FOUND"
   | "DATE_CONFLICT"
   | "PAYMENT_SETUP_FAILED"
+  | "PAYMENTS_UNAVAILABLE"
+  | "EMAIL_FAILED"
   | "SERVER_ERROR";
 
 export async function POST(request: Request) {
@@ -108,6 +106,20 @@ export async function POST(request: Request) {
       additionalInfo: customer.additionalInfo?.trim().slice(0, 1000) || undefined,
     },
   };
+
+  // Fail closed: never save a booking or create a payment link unless the
+  // whole flow (Stripe, webhook, email, DB) is correctly configured.
+  const baseUrl = appBaseUrl(request);
+  const readiness = await checkPaymentReadiness(baseUrl);
+  if (!readiness.ready) {
+    console.error(
+      "Booking refused, online payments are NOT ready:\n- " + readiness.problems.join("\n- ")
+    );
+    return NextResponse.json(
+      { errorCode: "PAYMENTS_UNAVAILABLE" satisfies BookingErrorCode },
+      { status: 503 }
+    );
+  }
 
   try {
     const supabase = getSupabaseAdmin();
@@ -204,8 +216,8 @@ export async function POST(request: Request) {
 
     // Create the Stripe Checkout Session that the payment link points to.
     let checkoutUrl: string;
+    let checkoutSessionId: string | null = null;
     try {
-      const baseUrl = appBaseUrl(request);
       const session = await getStripe().checkout.sessions.create(
         {
           mode: "payment",
@@ -238,6 +250,7 @@ export async function POST(request: Request) {
         },
         { idempotencyKey: `checkout/${bookingId}` }
       );
+      checkoutSessionId = session.id;
       if (!session.url) throw new Error("Checkout Session has no URL");
       checkoutUrl = session.url;
 
@@ -246,25 +259,20 @@ export async function POST(request: Request) {
         .update({ stripe_checkout_session_id: session.id })
         .eq("id", bookingId);
       if (linkError) {
-        // Not fatal: the webhook finds the booking through metadata.booking_id.
-        console.error("saving checkout session id failed:", linkError);
+        throw new Error(`saving checkout session id failed: ${linkError.message}`);
       }
     } catch (err) {
-      console.error("Stripe checkout creation failed:", err);
-      // Release the dates so the car is not blocked by an unpayable booking.
-      await supabase
-        .from("bookings")
-        .update({ status: "cancelled" })
-        .eq("id", bookingId);
+      console.error("Stripe checkout setup failed:", err);
+      // Kill the session if it exists and release the dates.
+      await abandonBooking(bookingId, checkoutSessionId);
       return NextResponse.json(
         { errorCode: "PAYMENT_SETUP_FAILED" satisfies BookingErrorCode },
         { status: 502 }
       );
     }
 
-    // Email the payment link. If this fails the customer can still pay from
-    // the confirmation screen, so the booking is not rolled back.
-    let emailSent = false;
+    // Email the payment link. The link is only handed out once the email has
+    // gone through; otherwise the link is killed and the booking released.
     try {
       await sendEmail(
         paymentLinkEmail(
@@ -284,20 +292,29 @@ export async function POST(request: Request) {
           checkoutUrl
         )
       );
-      emailSent = true;
-      await supabase
-        .from("bookings")
-        .update({ payment_link_sent_at: new Date().toISOString() })
-        .eq("id", bookingId);
     } catch (err) {
       console.error(`payment link email failed for booking ${bookingId}:`, err);
+      await abandonBooking(bookingId, checkoutSessionId);
+      return NextResponse.json(
+        { errorCode: "EMAIL_FAILED" satisfies BookingErrorCode },
+        { status: 502 }
+      );
+    }
+
+    const { error: sentError } = await supabase
+      .from("bookings")
+      .update({ payment_link_sent_at: new Date().toISOString() })
+      .eq("id", bookingId);
+    if (sentError) {
+      // The email is out, so the customer can pay; just log the bookkeeping miss.
+      console.error(`saving payment_link_sent_at failed for ${bookingId}:`, sentError);
     }
 
     return NextResponse.json({
       ok: true,
       bookingId,
       checkoutUrl,
-      emailSent,
+      emailSent: true,
     });
   } catch (err) {
     console.error("POST /api/bookings failed:", err);
@@ -306,4 +323,25 @@ export async function POST(request: Request) {
       { status: 500 }
     );
   }
+}
+
+/**
+ * Makes sure nobody can pay for a booking we could not complete: expires the
+ * Stripe Checkout Session first, then releases the dates.
+ */
+async function abandonBooking(bookingId: string, checkoutSessionId: string | null) {
+  if (checkoutSessionId) {
+    try {
+      await getStripe().checkout.sessions.expire(checkoutSessionId);
+    } catch (err) {
+      // The URL was never shown or emailed, so it cannot be reached anyway.
+      console.error(`expiring checkout session ${checkoutSessionId} failed:`, err);
+    }
+  }
+  const { error } = await getSupabaseAdmin()
+    .from("bookings")
+    .update({ status: "cancelled" })
+    .eq("id", bookingId)
+    .eq("status", "pending");
+  if (error) console.error(`cancelling booking ${bookingId} failed:`, error);
 }

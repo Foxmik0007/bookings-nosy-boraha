@@ -86,14 +86,17 @@ export const dictionaries = {
     "book.errorDateConflict":
       "Those dates are no longer available for this car.",
     "book.errorPaymentSetup":
-      "We could not start the payment. Please try again in a moment.",
+      "Online payment is temporarily unavailable, so nothing was booked or charged. Please try again later, or contact us on WhatsApp or by email.",
     "book.paymentNote":
       "After booking, you will receive a secure Stripe payment link by email. Your booking is confirmed as soon as the payment is received.",
     "confirm.title": "Your car is reserved — one last step",
     "confirm.emailSent":
       "We have sent a secure payment link to {email}. Pay now below or from the email to confirm your booking.",
-    "confirm.emailFailed":
-      "Please complete the payment below to confirm your booking.",
+    "book.errorEmailFailed":
+      "We could not send your payment link by email, so nothing was booked or charged. Please check your email address and try again, or contact us on WhatsApp or by email.",
+    "unavailable.title": "Online booking is temporarily unavailable",
+    "unavailable.message":
+      "Nothing has been charged. Please contact us on WhatsApp (+261 38 55 991 17) or at drive.nosy.boraha@gmail.com and we will book your car for you.",
     "confirm.holdNote":
       "We hold your dates for 24 hours. Unpaid bookings are released automatically.",
     "confirm.payNow": "Pay now",
@@ -187,14 +190,17 @@ export const dictionaries = {
     "book.errorDateConflict":
       "Ces dates ne sont plus disponibles pour cette voiture.",
     "book.errorPaymentSetup":
-      "Impossible de lancer le paiement. Veuillez réessayer dans un instant.",
+      "Le paiement en ligne est momentanément indisponible : rien n’a été réservé ni débité. Réessayez plus tard, ou contactez-nous sur WhatsApp ou par e-mail.",
     "book.paymentNote":
       "Après la réservation, vous recevrez par e-mail un lien de paiement sécurisé Stripe. La réservation est confirmée dès réception du paiement.",
     "confirm.title": "Votre voiture est réservée — dernière étape",
     "confirm.emailSent":
       "Nous avons envoyé un lien de paiement sécurisé à {email}. Payez ci-dessous ou depuis l’e-mail pour confirmer votre réservation.",
-    "confirm.emailFailed":
-      "Veuillez finaliser le paiement ci-dessous pour confirmer votre réservation.",
+    "book.errorEmailFailed":
+      "Nous n’avons pas pu envoyer votre lien de paiement par e-mail : rien n’a été réservé ni débité. Vérifiez votre adresse e-mail et réessayez, ou contactez-nous sur WhatsApp ou par e-mail.",
+    "unavailable.title": "La réservation en ligne est momentanément indisponible",
+    "unavailable.message":
+      "Aucun montant n’a été débité. Contactez-nous sur WhatsApp (+261 38 55 991 17) ou à drive.nosy.boraha@gmail.com et nous réserverons votre voiture pour vous.",
     "confirm.holdNote":
       "Vos dates sont bloquées pendant 24 heures. Les réservations non payées sont libérées automatiquement.",
     "confirm.payNow": "Payer maintenant",

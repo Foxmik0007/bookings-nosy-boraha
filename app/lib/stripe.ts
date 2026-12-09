@@ -4,7 +4,8 @@ let client: Stripe | null = null;
 
 /**
  * Server-only Stripe client. Use a restricted key (rk_...) with
- * "Checkout Sessions: Write" permission; a secret key (sk_...) also works.
+ * "Checkout Sessions: Write", "Webhook Endpoints: Read" and "Events: Read";
+ * a secret key (sk_...) also works.
  */
 export function getStripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY;
