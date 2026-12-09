@@ -17,6 +17,8 @@ export const BOOKING_ERROR_CODE_KEYS: Record<string, MessageKey> = {
   PAYMENT_SETUP_FAILED: "book.errorPaymentSetup",
   PAYMENTS_UNAVAILABLE: "book.errorPaymentSetup",
   EMAIL_FAILED: "book.errorEmailFailed",
+  RATE_LIMITED: "book.errorRateLimited",
+  BOOKING_BUSY: "book.errorBusy",
   SERVER_ERROR: "book.errorGeneric",
 };
 

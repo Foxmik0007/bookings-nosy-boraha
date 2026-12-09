@@ -33,18 +33,19 @@ Work progressed from a blank Create Next App scaffold to a working booking flow:
 4. Choose pickup time (6:00–12:00) on a 4-column grid.
 5. Fill customer details (full name, email required).
 6. Review estimated total.
-7. Submit **Book** → `POST /api/bookings` → confirmation screen.
+7. Submit **Book** → api-nosy-boraha `POST /v1/bookings` → payment link screen.
 
-### APIs
+### APIs (served by api-nosy-boraha)
 
 | Endpoint | Method | Role |
 |----------|--------|------|
-| `/api/cars` | GET | Active cars from Supabase + unavailable dates from bookings |
-| `/api/bookings` | POST | Validates, conflict-checks, inserts a `pending` booking |
+| `/v1/cars` | GET | Active cars + upcoming unavailable dates |
+| `/v1/payments/status` | GET | Whether online booking can be offered |
+| `/v1/bookings` | POST | Book atomically, email the Stripe payment link |
 
-Browser → Next.js routes → Supabase (service role). No direct DB access from the client.
+Browser → api-nosy-boraha → Supabase / Stripe / Resend. This app has no server code and no backend credentials.
 
-Setup: [`docs/supabase-setup.md`](./supabase-setup.md).
+Setup: [`docs/payments-setup.md`](./payments-setup.md) and the API's README.
 
 ### i18n & money
 
@@ -186,14 +187,10 @@ These are the minimum moves from “demo” to a usable product.
 |------|---------|
 | `app/page.tsx` | Home page shell + language toggle |
 | `app/components/BookingForm/` | Main booking orchestration |
-| `app/api/cars/route.ts` | Cars + availability (Supabase) |
-| `app/api/bookings/route.ts` | Booking intake + Stripe payment link |
-| `app/api/stripe/webhook/route.ts` | Payment confirmation |
-| `app/lib/bookings/`, `app/lib/payments/` | Booking and payment logic (see `docs/payments-setup.md` → Code map) |
+| `app/lib/apiClient.ts` | The only backend access: calls api-nosy-boraha |
 | `app/i18n/dictionaries.ts` | EN/FR copy |
-| `supabase/schema.sql` | DB schema + seed |
 | `docs/supabase-setup.md` | Supabase setup steps |
 
 ---
 
-*Last updated: mock APIs replaced with Supabase-backed route handlers. See `docs/supabase-setup.md` to connect a project.*
+*Last updated: backend moved to [api-nosy-boraha](https://github.com/Foxmik0007/api-nosy-boraha); this app is UI only (see `docs/payments-setup.md`).*
