@@ -30,13 +30,45 @@ The customer is charged in the currency they selected, using the fixed rates in 
    `RESEND_API_KEY`, and set `EMAIL_FROM` to an address on that domain.
 4. **Vercel**: add every variable from `.env.example` (including `SUPABASE_SERVICE_ROLE_KEY` and `APP_URL`), then redeploy.
 
-## Testing locally
+## Automated tests
 
 ```bash
-stripe listen --forward-to localhost:3000/api/stripe/webhook   # prints a whsec_ for .env.local
+npm test          # run once
+npm run test:watch
+```
+
+Tests never touch real services: Supabase is replaced by an in-memory fake
+(`tests/helpers/fakeSupabase.ts`), Stripe's API and Resend are mocked, and webhook
+requests are signed with Stripe's own test-signature helper.
+
+| File | Covers |
+|------|--------|
+| `tests/unit/dates.test.ts` | day counts (DST, leap years), booking window, overlaps |
+| `tests/unit/pricing.test.ts` | server price = UI estimate in every currency, whole cents |
+| `tests/unit/bookingEmails.test.ts` | EN/FR emails, payment link, HTML escaping, staff email |
+| `tests/unit/mailer.test.ts` | Resend request, `EMAIL_TEST_RECIPIENT` redirect, errors |
+| `tests/api/bookings.test.ts` | validation, conflicts, Checkout Session params, rollback when Stripe fails, email failure |
+| `tests/api/stripeWebhook.test.ts` | signatures, confirm + emails, retries/idempotency, unpaid/expired/failed sessions |
+
+## Testing with real services (locally)
+
+While `nosy-boraha.com` is being verified in Resend, `.env.local` uses:
+
+```bash
+EMAIL_FROM="Drive Nosy Boraha <onboarding@resend.dev>"
+EMAIL_TEST_RECIPIENT=volana.design@gmail.com   # every email is redirected here
+```
+
+`onboarding@resend.dev` can only deliver to the Resend account owner, so `EMAIL_TEST_RECIPIENT`
+sends every email there; the subject starts with `[TEST → <real recipient>]`.
+**Remove `EMAIL_TEST_RECIPIENT` and switch `EMAIL_FROM` to your domain before going live.**
+
+```bash
+stripe listen --forward-to localhost:3000/api/stripe/webhook   # its whsec_ goes in STRIPE_WEBHOOK_SECRET
 npm run dev
 ```
 
 Book a car, pay with test card `4242 4242 4242 4242`, and check that the booking turns `confirmed`
-and the confirmation email arrives. To test expiry: `stripe trigger checkout.session.expired` won't match a real
-booking, so instead expire one from the Dashboard (Checkout Session → Expire).
+and both emails arrive. To test expiry, expire the Checkout Session from the Stripe Dashboard.
+Note: local bookings are written to the Supabase project in `.env.local` and hold the car's dates
+until paid or expired (24h).
