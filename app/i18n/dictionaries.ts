@@ -85,9 +85,25 @@ export const dictionaries = {
     "book.errorCarNotFound": "That car is no longer available.",
     "book.errorDateConflict":
       "Those dates are no longer available for this car.",
-    "confirm.message":
-      "One of our representatives will be in contact with you soon.",
+    "book.errorPaymentSetup":
+      "We could not start the payment. Please try again in a moment.",
+    "book.paymentNote":
+      "After booking, you will receive a secure Stripe payment link by email. Your booking is confirmed as soon as the payment is received.",
+    "confirm.title": "Your car is reserved — one last step",
+    "confirm.emailSent":
+      "We have sent a secure payment link to {email}. Pay now below or from the email to confirm your booking.",
+    "confirm.emailFailed":
+      "Please complete the payment below to confirm your booking.",
+    "confirm.holdNote":
+      "We hold your dates for 24 hours. Unpaid bookings are released automatically.",
+    "confirm.payNow": "Pay now",
     "confirm.backHome": "Back to home",
+    "payment.successTitle": "Payment received — thank you!",
+    "payment.successMessage":
+      "Your booking is confirmed. A confirmation email with all the details is on its way.",
+    "payment.cancelledTitle": "Payment not completed",
+    "payment.cancelledMessage":
+      "Your booking is not confirmed yet. You can still pay with the link we emailed you, within 24 hours of booking.",
   },
   fr: {
     "locale.en": "English",
@@ -170,9 +186,25 @@ export const dictionaries = {
     "book.errorCarNotFound": "Cette voiture n’est plus disponible.",
     "book.errorDateConflict":
       "Ces dates ne sont plus disponibles pour cette voiture.",
-    "confirm.message":
-      "L’un de nos représentants vous contactera bientôt.",
+    "book.errorPaymentSetup":
+      "Impossible de lancer le paiement. Veuillez réessayer dans un instant.",
+    "book.paymentNote":
+      "Après la réservation, vous recevrez par e-mail un lien de paiement sécurisé Stripe. La réservation est confirmée dès réception du paiement.",
+    "confirm.title": "Votre voiture est réservée — dernière étape",
+    "confirm.emailSent":
+      "Nous avons envoyé un lien de paiement sécurisé à {email}. Payez ci-dessous ou depuis l’e-mail pour confirmer votre réservation.",
+    "confirm.emailFailed":
+      "Veuillez finaliser le paiement ci-dessous pour confirmer votre réservation.",
+    "confirm.holdNote":
+      "Vos dates sont bloquées pendant 24 heures. Les réservations non payées sont libérées automatiquement.",
+    "confirm.payNow": "Payer maintenant",
     "confirm.backHome": "Retour à l’accueil",
+    "payment.successTitle": "Paiement reçu — merci !",
+    "payment.successMessage":
+      "Votre réservation est confirmée. Un e-mail de confirmation avec tous les détails est en route.",
+    "payment.cancelledTitle": "Paiement non finalisé",
+    "payment.cancelledMessage":
+      "Votre réservation n’est pas encore confirmée. Vous pouvez encore payer avec le lien reçu par e-mail, dans les 24 heures suivant la réservation.",
   },
 } as const;
 

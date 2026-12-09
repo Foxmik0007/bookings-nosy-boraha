@@ -29,6 +29,9 @@ const STORAGE_KEY = "boraha-locale";
 
 function readStoredLocale(): Locale {
   if (typeof window === "undefined") return "en";
+  // ?lang=fr|en (e.g. from the showcase site) wins over the stored choice.
+  const fromUrl = new URLSearchParams(window.location.search).get("lang");
+  if (fromUrl === "fr" || fromUrl === "en") return fromUrl;
   const stored = window.localStorage.getItem(STORAGE_KEY);
   return stored === "fr" || stored === "en" ? stored : "en";
 }

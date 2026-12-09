@@ -1,10 +1,25 @@
 import { NextResponse } from "next/server";
 import { isPickupTime, isSupportedCurrency } from "@/app/lib/booking";
+import { paymentLinkEmail } from "@/app/lib/bookingEmails";
+import type { Currency } from "@/app/lib/currency";
 import { datesOverlap, isBookingWindowValid } from "@/app/lib/dates";
 import { isValidEmail } from "@/app/lib/email";
+import { sendEmail } from "@/app/lib/mailer";
+import { priceBooking } from "@/app/lib/pricing";
+import {
+  CHECKOUT_INTEGRATION_ID,
+  CHECKOUT_TTL_SECONDS,
+  getStripe,
+} from "@/app/lib/stripe";
 import { getSupabaseAdmin } from "@/app/lib/supabase/admin";
 import { ACTIVE_BOOKING_STATUSES } from "@/app/lib/supabase/types";
 import type { BookingPayload } from "@/app/lib/types";
+
+/** Base URL for Stripe redirects. Prefer APP_URL so links never use a preview host. */
+function appBaseUrl(request: Request): string {
+  const configured = process.env.APP_URL?.trim().replace(/\/+$/, "");
+  return configured || new URL(request.url).origin;
+}
 
 export type BookingErrorCode =
   | "INVALID_JSON"
@@ -15,6 +30,7 @@ export type BookingErrorCode =
   | "INVALID_CURRENCY"
   | "CAR_NOT_FOUND"
   | "DATE_CONFLICT"
+  | "PAYMENT_SETUP_FAILED"
   | "SERVER_ERROR";
 
 export async function POST(request: Request) {
@@ -74,7 +90,11 @@ export async function POST(request: Request) {
     );
   }
 
+  const locale = data.locale === "fr" ? "fr" : "en";
+  const currency: Currency = data.currency;
+
   const booking: BookingPayload = {
+    locale,
     carId: data.carId,
     startDate: data.startDate,
     endDate: data.endDate,
@@ -94,7 +114,7 @@ export async function POST(request: Request) {
 
     const { data: car, error: carError } = await supabase
       .from("cars")
-      .select("id")
+      .select("id, name, daily_rate_eur")
       .eq("id", booking.carId)
       .eq("active", true)
       .maybeSingle();
@@ -144,6 +164,14 @@ export async function POST(request: Request) {
       );
     }
 
+    // Price is always recomputed here; the client total is display-only.
+    const price = priceBooking(
+      Number(car.daily_rate_eur),
+      booking.startDate,
+      booking.endDate,
+      currency
+    );
+
     const { data: inserted, error: insertError } = await supabase
       .from("bookings")
       .insert({
@@ -151,12 +179,14 @@ export async function POST(request: Request) {
         start_date: booking.startDate,
         end_date: booking.endDate,
         pickup_time: booking.pickupTime,
-        currency: booking.currency,
+        currency,
         full_name: booking.customer.fullName,
         email: booking.customer.email,
         phone: booking.customer.phone ?? null,
         hotel: booking.customer.hotel ?? null,
         additional_info: booking.customer.additionalInfo ?? null,
+        locale,
+        amount_total: price.total,
         status: "pending",
       })
       .select("id")
@@ -170,9 +200,104 @@ export async function POST(request: Request) {
       );
     }
 
+    const bookingId: string = inserted.id;
+
+    // Create the Stripe Checkout Session that the payment link points to.
+    let checkoutUrl: string;
+    try {
+      const baseUrl = appBaseUrl(request);
+      const session = await getStripe().checkout.sessions.create(
+        {
+          mode: "payment",
+          customer_email: booking.customer.email,
+          client_reference_id: bookingId,
+          locale,
+          line_items: [
+            {
+              quantity: 1,
+              price_data: {
+                currency: currency.toLowerCase(),
+                unit_amount: price.unitAmount,
+                product_data: {
+                  name: `${car.name} (${price.days} ${
+                    locale === "fr"
+                      ? price.days === 1 ? "jour" : "jours"
+                      : price.days === 1 ? "day" : "days"
+                  })`,
+                  description: `${booking.startDate} → ${booking.endDate}, pickup ${booking.pickupTime}`,
+                },
+              },
+            },
+          ],
+          metadata: { booking_id: bookingId },
+          payment_intent_data: { metadata: { booking_id: bookingId } },
+          expires_at: Math.floor(Date.now() / 1000) + CHECKOUT_TTL_SECONDS,
+          success_url: `${baseUrl}/?payment=success&booking=${bookingId}`,
+          cancel_url: `${baseUrl}/?payment=cancelled&booking=${bookingId}`,
+          integration_identifier: CHECKOUT_INTEGRATION_ID,
+        },
+        { idempotencyKey: `checkout/${bookingId}` }
+      );
+      if (!session.url) throw new Error("Checkout Session has no URL");
+      checkoutUrl = session.url;
+
+      const { error: linkError } = await supabase
+        .from("bookings")
+        .update({ stripe_checkout_session_id: session.id })
+        .eq("id", bookingId);
+      if (linkError) {
+        // Not fatal: the webhook finds the booking through metadata.booking_id.
+        console.error("saving checkout session id failed:", linkError);
+      }
+    } catch (err) {
+      console.error("Stripe checkout creation failed:", err);
+      // Release the dates so the car is not blocked by an unpayable booking.
+      await supabase
+        .from("bookings")
+        .update({ status: "cancelled" })
+        .eq("id", bookingId);
+      return NextResponse.json(
+        { errorCode: "PAYMENT_SETUP_FAILED" satisfies BookingErrorCode },
+        { status: 502 }
+      );
+    }
+
+    // Email the payment link. If this fails the customer can still pay from
+    // the confirmation screen, so the booking is not rolled back.
+    let emailSent = false;
+    try {
+      await sendEmail(
+        paymentLinkEmail(
+          {
+            bookingId,
+            fullName: booking.customer.fullName,
+            email: booking.customer.email,
+            carName: car.name,
+            startDate: booking.startDate,
+            endDate: booking.endDate,
+            pickupTime: booking.pickupTime,
+            days: price.days,
+            total: price.total,
+            currency,
+            locale,
+          },
+          checkoutUrl
+        )
+      );
+      emailSent = true;
+      await supabase
+        .from("bookings")
+        .update({ payment_link_sent_at: new Date().toISOString() })
+        .eq("id", bookingId);
+    } catch (err) {
+      console.error(`payment link email failed for booking ${bookingId}:`, err);
+    }
+
     return NextResponse.json({
       ok: true,
-      bookingId: inserted.id,
+      bookingId,
+      checkoutUrl,
+      emailSent,
     });
   } catch (err) {
     console.error("POST /api/bookings failed:", err);

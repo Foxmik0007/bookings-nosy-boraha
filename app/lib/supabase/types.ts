@@ -6,6 +6,8 @@ export type DbCar = {
   active: boolean;
 };
 
+export type BookingStatus = "pending" | "confirmed" | "cancelled";
+
 export type DbBooking = {
   id: string;
   car_id: string;
@@ -18,8 +20,15 @@ export type DbBooking = {
   phone: string | null;
   hotel: string | null;
   additional_info: string | null;
-  status: "pending" | "confirmed" | "cancelled";
+  status: BookingStatus;
   created_at: string;
+  locale: string | null;
+  amount_total: number | string | null;
+  stripe_checkout_session_id: string | null;
+  stripe_payment_intent_id: string | null;
+  payment_link_sent_at: string | null;
+  paid_at: string | null;
+  confirmation_sent_at: string | null;
 };
 
 export const ACTIVE_BOOKING_STATUSES = ["pending", "confirmed"] as const;
