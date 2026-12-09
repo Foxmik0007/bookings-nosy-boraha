@@ -243,14 +243,24 @@ describe("POST /api/bookings: automated billing", () => {
     expect((await post(body())).status).toBe(200);
   });
 
-  it("expires the Stripe link and cancels the booking if the session id cannot be saved", async () => {
+  it("keeps the booking payable if only the final bookkeeping write fails", async () => {
+    // The email is already out with a valid link; the webhook finds the booking
+    // through metadata.booking_id, and expiry can release it (session id null).
     h.db.failNext("bookings", "update");
+    const res = await post(body());
+    expect(res.status).toBe(200);
+    expect(h.expireSession).not.toHaveBeenCalled();
+    expect(bookings()[0].status).toBe("pending");
+    expect(bookings()[0].stripe_checkout_session_id).toBeUndefined();
+  });
+
+  it("expires the session if Stripe returns one without a URL", async () => {
+    h.createSession.mockResolvedValue({ id: "cs_test_nourl", url: null });
     const res = await post(body());
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ errorCode: "PAYMENT_SETUP_FAILED" });
-    expect(h.expireSession).toHaveBeenCalledWith("cs_test_123");
+    expect(h.expireSession).toHaveBeenCalledWith("cs_test_nourl");
     expect(bookings()[0].status).toBe("cancelled");
-    expect(h.sendEmail).not.toHaveBeenCalled();
   });
 
   it("never hands out a link when the email fails: link expired, booking cancelled", async () => {
@@ -283,5 +293,29 @@ describe("POST /api/bookings: automated billing", () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ errorCode: "SERVER_ERROR" });
     expect(h.createSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("POST /api/bookings: efficiency", () => {
+  it("uses 4 queries: 2 parallel reads, the insert, and one final write", async () => {
+    await post(body());
+    expect(h.db.queries).toEqual(["cars:select", "bookings:select", "bookings:insert", "bookings:update"]);
+  });
+
+  it("runs the readiness check and both lookups in parallel", async () => {
+    let releaseStripe!: (v: unknown) => void;
+    h.listEndpoints.mockReturnValue(new Promise((r) => (releaseStripe = r)));
+    const pending = post(body());
+    await new Promise((r) => setTimeout(r, 0));
+    // Stripe hasn't answered yet, but both DB reads have already run.
+    expect(h.db.queries).toEqual(["cars:select", "bookings:select"]);
+    releaseStripe({ data: [endpoint("https://bookings.example.com/api/stripe/webhook")] });
+    expect((await pending).status).toBe(200);
+  });
+
+  it("caches the Stripe endpoint check across bookings", async () => {
+    await post(body());
+    await post(body({ carId: "civic" }));
+    expect(h.listEndpoints).toHaveBeenCalledTimes(1);
   });
 });

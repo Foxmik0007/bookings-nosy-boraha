@@ -187,7 +187,9 @@ These are the minimum moves from “demo” to a usable product.
 | `app/page.tsx` | Home page shell + language toggle |
 | `app/components/BookingForm/` | Main booking orchestration |
 | `app/api/cars/route.ts` | Cars + availability (Supabase) |
-| `app/api/bookings/route.ts` | Booking intake (Supabase) |
+| `app/api/bookings/route.ts` | Booking intake + Stripe payment link |
+| `app/api/stripe/webhook/route.ts` | Payment confirmation |
+| `app/lib/bookings/`, `app/lib/payments/` | Booking and payment logic (see `docs/payments-setup.md` → Code map) |
 | `app/i18n/dictionaries.ts` | EN/FR copy |
 | `supabase/schema.sql` | DB schema + seed |
 | `docs/supabase-setup.md` | Supabase setup steps |

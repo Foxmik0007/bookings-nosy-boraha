@@ -17,6 +17,37 @@
 The customer is charged in the currency they selected, using the fixed rates in `app/lib/currency.ts`
 (the same total shown on the page).
 
+## Code map
+
+Route files are thin HTTP adapters; the logic lives in focused modules:
+
+| Module | Responsibility |
+|--------|----------------|
+| `app/api/bookings/route.ts` | read JSON → `parseBookingRequest` → `createBooking` → response |
+| `app/api/stripe/webhook/route.ts` | `resolveWebhookEvent` → `applyCheckoutEvent` → 200 / 400 / 500 |
+| `app/api/cars/route.ts` | cars + upcoming booked ranges (parallel) → calendar data |
+| `app/lib/api/errors.ts` | error codes, HTTP status mapping, `BookingError` |
+| `app/lib/bookings/validation.ts` | pure request validation/normalization |
+| `app/lib/bookings/repository.ts` | every Supabase query (one round trip each) |
+| `app/lib/bookings/createBooking.ts` | booking orchestration + rollback (fail closed) |
+| `app/lib/bookings/fulfillment.ts` | confirm / release bookings from Stripe events |
+| `app/lib/payments/checkout.ts` | Stripe Checkout create / expire |
+| `app/lib/payments/webhookEvent.ts` | signature verification + Stripe API recovery |
+| `app/lib/paymentReadiness.ts` | pre-flight configuration checks |
+| `app/lib/notifications.ts` | customer / team emails and alerts |
+
+Service calls per operation:
+
+| Operation | Round trips |
+|-----------|-------------|
+| Create booking | `[readiness ‖ car ‖ conflict]` → insert → Stripe → email → 1 update (the endpoint check is cached 5 min) |
+| Confirm payment | 1 conditional update returning the booking **with the car name** → customer ‖ team emails → 1 update |
+| Release expired | 1 conditional update |
+| `GET /api/cars` | `cars ‖ upcoming bookings` |
+
+The date-conflict check runs in the database (`start_date <= end`, `end_date >= start`, `limit 1`)
+instead of downloading every booking of the car.
+
 ## Fail-closed safeguards
 
 Either the whole flow works, or the customer gets an error and **no payment link exists**:

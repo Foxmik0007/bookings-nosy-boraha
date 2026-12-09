@@ -200,7 +200,11 @@ describe("idempotency", () => {
     const retry = await deliver("checkout.session.completed", session());
     expect(retry.status).toBe(200);
     expect(row().confirmation_sent_at).toEqual(expect.any(String));
-    expect(sentTo()).toEqual(["jane@example.com", "jane@example.com", "team@example.com"]);
+    // Customer and team emails go out in parallel; the retry re-sends both with
+    // the same idempotency keys, so Resend delivers the team email only once.
+    expect(sentTo()).toEqual(["jane@example.com", "team@example.com", "jane@example.com", "team@example.com"]);
+    const teamKeys = h.sendEmail.mock.calls.filter((c) => c[0].to === "team@example.com").map((c) => c[0].idempotencyKey);
+    expect(new Set(teamKeys).size).toBe(1);
   });
 
   it("does not fail the webhook if only the team email fails", async () => {
@@ -246,7 +250,7 @@ describe("edge cases", () => {
   });
 
   it("returns 500 (so Stripe retries) when the database is unavailable", async () => {
-    h.db.failNext("bookings", "select");
+    h.db.failNext("bookings");
     expect((await deliver("checkout.session.completed", session())).status).toBe(500);
     expect(row().status).toBe("pending");
   });
@@ -291,5 +295,35 @@ describe("wrong-secret alert", () => {
     await deliver("checkout.session.completed", session(), { secret: "whsec_wrong", id: "evt_b2" });
     const keys = h.sendEmail.mock.calls.map((c) => c[0].idempotencyKey);
     expect(keys).toEqual(["webhook-secret-mismatch/evt_a1", "webhook-secret-mismatch/evt_b2"]);
+  });
+});
+
+describe("efficiency", () => {
+  it("confirms a paid booking with 2 writes and no extra reads (car name is joined in)", async () => {
+    await deliver("checkout.session.completed", session());
+    expect(h.db.queries).toEqual(["bookings:update", "bookings:update"]);
+    expect(h.sendEmail.mock.calls[0][0].text).toContain("Toyota RAV4");
+  });
+
+  it("handles a retry of an already-confirmed booking with 2 queries and no emails", async () => {
+    h.db.tables.bookings = [booking({ status: "confirmed", confirmation_sent_at: "2027-01-01T00:00:00Z" })];
+    await deliver("checkout.session.completed", session());
+    expect(h.db.queries).toEqual(["bookings:update", "bookings:select"]);
+    expect(h.sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("sends the customer and team emails in parallel", async () => {
+    const releases: Array<() => void> = [];
+    h.sendEmail.mockImplementation(() => new Promise<void>((r) => releases.push(r)));
+    const pending = deliver("checkout.session.completed", session());
+    await new Promise((r) => setTimeout(r, 0));
+    expect(h.sendEmail).toHaveBeenCalledTimes(2); // both started before either finished
+    releases.forEach((r) => r());
+    expect((await pending).status).toBe(200);
+  });
+
+  it("releases an expired booking with a single write", async () => {
+    await deliver("checkout.session.expired", session({ payment_status: "unpaid" }));
+    expect(h.db.queries).toEqual(["bookings:update"]);
   });
 });
